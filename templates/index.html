@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>🎲 RiskAnalyzer The Quizz</title>
+  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+
+<div class="container py-4">
+  <div class="row justify-content-center">
+    <div class="col-lg-8 col-md-10">
+
+      <!-- Header -->
+      <div class="card shadow-sm mb-4">
+        <div class="card-body text-center">
+          <h1 class="display-6 fw-bold">🎲 RiskAnalyzer The Quizz</h1>
+          <p class="text-muted">Welcome, <b>{{ username }}</b></p>
+          <p class="mb-0">Score: <span id="score" class="fw-bold">{{ score }}</span></p>
+          <p class="mb-0">Progress: <span id="progress">{{ questions_asked }}</span> / {{ question_limit }}</p>
+          <p class="mt-2">Mode: <span class="badge bg-dark">{{ question_type|upper }}</span></p>
+        </div>
+      </div>
+
+      <!-- Game -->
+      <div class="card shadow-sm mb-4">
+        <div class="card-body">
+          <div id="cve-box" class="alert alert-info" style="min-height:100px;">
+            Loading vulnerability...
+          </div>
+
+          <div id="choices" class="d-flex flex-column align-items-center gap-2"></div>
+          <button id="hint-btn" class="btn btn-warning mt-2" onclick="useHint()">💡 Hint (remove 2 wrong)</button>
+
+          <p id="result" class="fw-bold mt-3"></p>
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div class="d-flex justify-content-between">
+        <form action="{{ url_for('save_score') }}" method="post">
+          <button type="submit" class="btn btn-success">💾 Save Score</button>
+        </form>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- Footer -->
+<footer class="bg-dark text-light py-3 mt-auto">
+  <div class="container text-center">
+    <small>&copy; {{ current_year or "2025" }} Julien Mousqueton — All rights reserved</small>
+  </div>
+</footer>
+
+<!-- CVSS Explanation Modal -->
+<div class="modal fade" id="cvssModal" tabindex="-1" aria-labelledby="cvssModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="cvssModalLabel">CVSS Explanation</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      
+     <div class="modal-body">
+  <p id="cvss-cve" class="fw-bold"></p>
+  <p id="cvss-score"></p>
+  <p id="cvss-vector"></p>
+
+  <!-- Fixed-size wrapper to lock the chart size -->
+  <div class="d-flex justify-content-center">
+    <canvas id="cvssChart" width="220" height="220" style="display:block;"></canvas>
+  </div>
+</div>
+    </div>
+  </div>
+</div>
+
+<!-- Bootstrap + Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<script>
+  let currentCVE = null;
+  let currentMode = "{{ question_type }}";  // 'cvss' or 'cwe'
+  let correctAnswer = null;
+
+  function generateChoices(cve) {
+    correctAnswer = currentMode === "cvss" ? cve.cvss : cve.cwe;
+    const choices = [String(correctAnswer)];
+    while (choices.length < 5) {
+      const randomChoice = currentMode === "cvss"
+        ? (Math.random() * 8 + 2).toFixed(1)
+        : `CWE-${Math.floor(Math.random() * 1000)}`;
+      if (!choices.includes(String(randomChoice))) {
+        choices.push(String(randomChoice));
+      }
+    }
+    return choices.sort(() => Math.random() - 0.5);
+  }
+
+  async function loadCVE() {
+    const res = await fetch("/random_cve");
+    const data = await res.json();
+
+    if (data.finished) {
+      document.getElementById("cve-box").innerHTML =
+        "<b>🎉 Game Over!</b> You answered " + data.limit + " questions.<br>💾 Save your score or start a new game.";
+      document.getElementById("choices").innerHTML = "";
+      document.getElementById("hint-btn").disabled = true;
+      return;
+    }
+
+    currentCVE = data;
+    document.getElementById("cve-box").innerHTML = `
+      <h5 class="fw-bold mb-2">${currentCVE.id}</h5>
+      <p class="mb-0">${currentCVE.description}</p>
+    `;
+    document.getElementById("progress").innerText =
+      parseInt(document.getElementById("progress").innerText || "0") + 1;
+
+    const answers = generateChoices(currentCVE);
+    const container = document.getElementById("choices");
+    container.innerHTML = "";
+    answers.forEach(choice => {
+      const btn = document.createElement("button");
+      btn.className = "btn btn-outline-primary btn-sm";
+      btn.style.width = "30%";   // each button = 30% width
+      btn.innerText = choice;
+      btn.dataset.choice = choice;
+      btn.onclick = () => submitGuess(choice, btn);
+      container.appendChild(btn);
+    });
+
+    document.getElementById("hint-btn").disabled = false;
+  }
+
+  async function submitGuess(choice, buttonEl) {
+    const res = await fetch("/check_guess", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({cve_id: currentCVE.id, guess: choice, field: currentMode})
+    });
+    const data = await res.json();
+
+    const result = document.getElementById("result");
+    if (data.correct) {
+      result.innerText = "✅ Correct!";
+      if (buttonEl) {
+        buttonEl.classList.remove("btn-outline-primary");
+        buttonEl.classList.add("btn-success");
+      }
+    } else {
+      let msg = "❌ Wrong! Answer: " + data.answer;
+      if (currentMode === "cvss" && currentCVE.vector) {
+        msg += ` <span class="badge bg-info text-dark" role="button" onclick="showVector()">Why?</span>`;
+      }
+      result.innerHTML = msg;
+      if (buttonEl) {
+        buttonEl.classList.remove("btn-outline-primary");
+        buttonEl.classList.add("btn-danger");
+      }
+    }
+
+    document.getElementById("score").innerText = data.score;
+    setTimeout(loadCVE, 600);
+  }
+
+  async function useHint() {
+    const res = await fetch("/use_hint", { method: "POST" });
+    const payload = await res.json();
+    document.getElementById("score").innerText = payload.score;
+
+    const buttons = Array.from(document.querySelectorAll("#choices button"));
+    const wrongButtons = buttons.filter(btn => btn.dataset.choice !== String(correctAnswer));
+
+    for (let i = 0; i < 2 && wrongButtons.length > 0; i++) {
+      const randIndex = Math.floor(Math.random() * wrongButtons.length);
+      const btn = wrongButtons.splice(randIndex, 1)[0];
+      btn.disabled = true;
+      btn.classList.remove("btn-outline-primary");
+      btn.classList.add("btn-secondary");
+    }
+
+    document.getElementById("hint-btn").disabled = true;
+  }
+
+function showVector() {
+  if (!currentCVE.vector) return;
+
+  // Header info
+  document.getElementById("cvss-cve").innerHTML =
+    `<span class="badge bg-secondary">${currentCVE.id}</span>`;
+  const score = parseFloat(currentCVE.cvss);
+  let severity = "Unknown", color = "bg-dark";
+  if (score >= 9.0) { severity = "Critical"; color = "bg-danger"; }
+  else if (score >= 7.0) { severity = "High"; color = "bg-warning text-dark"; }
+  else if (score >= 4.0) { severity = "Medium"; color = "bg-info text-dark"; }
+  else { severity = "Low"; color = "bg-success"; }
+  document.getElementById("cvss-score").innerHTML =
+    `<span class="badge ${color}">CVSS Score: ${score} (${severity})</span>`;
+  document.getElementById("cvss-vector").innerHTML =
+    `<b>Vector:</b> ${currentCVE.vector}`;
+
+  // --- Parse vector into map {AV:'N', AC:'L', ...} ---
+  const parts = currentCVE.vector.split("/").slice(1);
+  const v = {};
+  parts.forEach(p => {
+    const [k, val] = p.split(":");
+    v[k] = val;
+  });
+
+  // --- True CVSS v3.1 weights ---
+  const W = {
+    AV: { N: 0.85, A: 0.62, L: 0.55, P: 0.20 },
+    AC: { L: 0.77, H: 0.44 },
+    PR_U: { N: 0.85, L: 0.62, H: 0.27 },    // Scope=Unchanged
+    PR_C: { N: 0.85, L: 0.68, H: 0.50 },    // Scope=Changed
+    UI: { N: 0.85, R: 0.62 },
+    CIA: { H: 0.56, L: 0.22, N: 0.00 }
+  };
+  const labelsNice = {
+    AV: "Attack Vector",
+    AC: "Attack Complexity",
+    PR: "Privileges Required",
+    UI: "User Interaction",
+    C: "Confidentiality",
+    I: "Integrity",
+    A: "Availability"
+  };
+
+  // Scope-sensitive PR
+  const prWeights = (v.S === "C") ? W.PR_C : W.PR_U;
+
+  const chartLabels = [
+    labelsNice.AV, labelsNice.AC, labelsNice.PR,
+    labelsNice.UI, labelsNice.C, labelsNice.I, labelsNice.A
+  ];
+  const chartValues = [
+    W.AV[v.AV] ?? 0,
+    W.AC[v.AC] ?? 0,
+    prWeights[v.PR] ?? 0,
+    W.UI[v.UI] ?? 0,
+    W.CIA[v.C] ?? 0,
+    W.CIA[v.I] ?? 0,
+    W.CIA[v.A] ?? 0
+  ];
+
+  if (window.cvssChart && typeof window.cvssChart.destroy === "function") {
+    window.cvssChart.destroy();
+  }
+
+  const ctx = document.getElementById("cvssChart").getContext("2d");
+  window.cvssChart = new Chart(ctx, {
+    type: 'radar',
+    data: {
+      labels: chartLabels,
+      datasets: [{
+        label: 'CVSS Factors (weights)',
+        data: chartValues,
+        fill: true,
+        backgroundColor: 'rgba(54, 162, 235, 0.2)',
+        borderColor: 'rgb(54, 162, 235)',
+        pointBackgroundColor: 'rgb(54, 162, 235)'
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        r: { beginAtZero: true, max: 1.0, ticks: { stepSize: 0.2 } }
+      },
+      plugins: { legend: { display: false } }
+    }
+  });
+
+  const modal = new bootstrap.Modal(document.getElementById('cvssModal'));
+  modal.show();
+}
+
+
+
+  loadCVE();
+</script>
+
+</body>
+</html>
