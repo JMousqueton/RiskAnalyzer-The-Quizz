@@ -31,6 +31,9 @@
             Loading vulnerability...
           </div>
 
+          <!-- 🔹 Question prompt (changes with mode) -->
+          <h6 id="question-label" class="text-center mb-3 text-muted"></h6>
+
           <div id="choices" class="d-flex flex-column align-items-center gap-2"></div>
           <button id="hint-btn" class="btn btn-warning mt-2" onclick="useHint()">💡 Hint (remove 2 wrong)</button>
 
@@ -65,16 +68,14 @@
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       
-     <div class="modal-body">
-  <p id="cvss-cve" class="fw-bold"></p>
-  <p id="cvss-score"></p>
-  <p id="cvss-vector"></p>
-
-  <!-- Fixed-size wrapper to lock the chart size -->
-  <div class="d-flex justify-content-center">
-    <canvas id="cvssChart" width="220" height="220" style="display:block;"></canvas>
-  </div>
-</div>
+      <div class="modal-body">
+        <p id="cvss-cve" class="fw-bold"></p>
+        <p id="cvss-score"></p>
+        <p id="cvss-vector"></p>
+        <div class="d-flex justify-content-center">
+          <canvas id="cvssChart" width="400" height="400" style="display:block;"></canvas>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -87,6 +88,14 @@
   let currentCVE = null;
   let currentMode = "{{ question_type }}";  // 'cvss' or 'cwe'
   let correctAnswer = null;
+  let advanceTimeout = null;
+
+  function setQuestionLabel() {
+    const lbl = currentMode === "cvss"
+      ? "Choose the correct <b>CVSS Base Score</b>"
+      : "Choose the correct <b>Common Weakness Enumeration (CWE)</b>";
+    document.getElementById("question-label").innerHTML = lbl;
+  }
 
   function generateChoices(cve) {
     correctAnswer = currentMode === "cvss" ? cve.cvss : cve.cwe;
@@ -139,35 +148,43 @@
   }
 
   async function submitGuess(choice, buttonEl) {
-    const res = await fetch("/check_guess", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({cve_id: currentCVE.id, guess: choice, field: currentMode})
-    });
-    const data = await res.json();
+  const res = await fetch("/check_guess", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({cve_id: currentCVE.id, guess: choice, field: currentMode})
+  });
+  const data = await res.json();
 
-    const result = document.getElementById("result");
-    if (data.correct) {
-      result.innerText = "✅ Correct!";
-      if (buttonEl) {
-        buttonEl.classList.remove("btn-outline-primary");
-        buttonEl.classList.add("btn-success");
-      }
-    } else {
-      let msg = "❌ Wrong! Answer: " + data.answer;
-      if (currentMode === "cvss" && currentCVE.vector) {
-        msg += ` <span class="badge bg-info text-dark" role="button" onclick="showVector()">Why?</span>`;
-      }
-      result.innerHTML = msg;
-      if (buttonEl) {
-        buttonEl.classList.remove("btn-outline-primary");
-        buttonEl.classList.add("btn-danger");
-      }
+  const result = document.getElementById("result");
+  if (data.correct) {
+    result.innerText = "✅ Correct!";
+    if (buttonEl) {
+      buttonEl.classList.remove("btn-outline-primary");
+      buttonEl.classList.add("btn-success");
     }
-
-    document.getElementById("score").innerText = data.score;
+    // advance quickly on correct
     setTimeout(loadCVE, 600);
+  } else {
+    let msg = "❌ Wrong! Answer: " + data.answer;
+    if (currentMode === "cvss" && currentCVE.vector) {
+      msg += ` <span class="badge bg-info text-dark ms-2" role="button" onclick="showVector()">Why?</span>`;
+    }
+    result.innerHTML = msg;
+    if (buttonEl) {
+      buttonEl.classList.remove("btn-outline-primary");
+      buttonEl.classList.add("btn-danger");
+    }
+    // 🔹 auto-advance after a short delay unless user opens the modal
+    if (advanceTimeout) clearTimeout(advanceTimeout);
+    advanceTimeout = setTimeout(() => {
+      advanceTimeout = null;
+      loadCVE();
+    }, 1200);
   }
+
+  document.getElementById("score").innerText = data.score;
+}
+
 
   async function useHint() {
     const res = await fetch("/use_hint", { method: "POST" });
@@ -188,101 +205,103 @@
     document.getElementById("hint-btn").disabled = true;
   }
 
-function showVector() {
-  if (!currentCVE.vector) return;
+  function showVector() {
+    if (!currentCVE.vector) return;
 
-  // Header info
-  document.getElementById("cvss-cve").innerHTML =
-    `<span class="badge bg-secondary">${currentCVE.id}</span>`;
-  const score = parseFloat(currentCVE.cvss);
-  let severity = "Unknown", color = "bg-dark";
-  if (score >= 9.0) { severity = "Critical"; color = "bg-danger"; }
-  else if (score >= 7.0) { severity = "High"; color = "bg-warning text-dark"; }
-  else if (score >= 4.0) { severity = "Medium"; color = "bg-info text-dark"; }
-  else { severity = "Low"; color = "bg-success"; }
-  document.getElementById("cvss-score").innerHTML =
-    `<span class="badge ${color}">CVSS Score: ${score} (${severity})</span>`;
-  document.getElementById("cvss-vector").innerHTML =
-    `<b>Vector:</b> ${currentCVE.vector}`;
+    // Header info
+    document.getElementById("cvss-cve").innerHTML =
+      `<span class="badge bg-secondary">${currentCVE.id}</span>`;
+    const score = parseFloat(currentCVE.cvss);
+    let severity = "Unknown", color = "bg-dark";
+    if (score >= 9.0) { severity = "Critical"; color = "bg-danger"; }
+    else if (score >= 7.0) { severity = "High"; color = "bg-warning text-dark"; }
+    else if (score >= 4.0) { severity = "Medium"; color = "bg-info text-dark"; }
+    else { severity = "Low"; color = "bg-success"; }
+    document.getElementById("cvss-score").innerHTML =
+      `<span class="badge ${color}">CVSS Score: ${score} (${severity})</span>`;
+    document.getElementById("cvss-vector").innerHTML =
+      `<b>Vector:</b> ${currentCVE.vector}`;
 
-  // --- Parse vector into map {AV:'N', AC:'L', ...} ---
-  const parts = currentCVE.vector.split("/").slice(1);
-  const v = {};
-  parts.forEach(p => {
-    const [k, val] = p.split(":");
-    v[k] = val;
-  });
+    // Parse vector
+    const parts = currentCVE.vector.split("/").slice(1);
+    const v = {};
+    parts.forEach(p => {
+      const [k, val] = p.split(":");
+      v[k] = val;
+    });
 
-  // --- True CVSS v3.1 weights ---
-  const W = {
-    AV: { N: 0.85, A: 0.62, L: 0.55, P: 0.20 },
-    AC: { L: 0.77, H: 0.44 },
-    PR_U: { N: 0.85, L: 0.62, H: 0.27 },    // Scope=Unchanged
-    PR_C: { N: 0.85, L: 0.68, H: 0.50 },    // Scope=Changed
-    UI: { N: 0.85, R: 0.62 },
-    CIA: { H: 0.56, L: 0.22, N: 0.00 }
-  };
-  const labelsNice = {
-    AV: "Attack Vector",
-    AC: "Attack Complexity",
-    PR: "Privileges Required",
-    UI: "User Interaction",
-    C: "Confidentiality",
-    I: "Integrity",
-    A: "Availability"
-  };
+    // True CVSS v3.1 weights
+    const W = {
+      AV: { N: 0.85, A: 0.62, L: 0.55, P: 0.20 },
+      AC: { L: 0.77, H: 0.44 },
+      PR_U: { N: 0.85, L: 0.62, H: 0.27 },    // Scope=Unchanged
+      PR_C: { N: 0.85, L: 0.68, H: 0.50 },    // Scope=Changed
+      UI: { N: 0.85, R: 0.62 },
+      CIA: { H: 0.56, L: 0.22, N: 0.00 }
+    };
+    const labelsNice = {
+      AV: "Attack Vector",
+      AC: "Attack Complexity",
+      PR: "Privileges Required",
+      UI: "User Interaction",
+      C: "Confidentiality",
+      I: "Integrity",
+      A: "Availability"
+    };
+    const prWeights = (v.S === "C") ? W.PR_C : W.PR_U;
 
-  // Scope-sensitive PR
-  const prWeights = (v.S === "C") ? W.PR_C : W.PR_U;
+    const chartLabels = [
+      labelsNice.AV, labelsNice.AC, labelsNice.PR,
+      labelsNice.UI, labelsNice.C, labelsNice.I, labelsNice.A
+    ];
+    const chartValues = [
+      W.AV[v.AV] ?? 0,
+      W.AC[v.AC] ?? 0,
+      prWeights[v.PR] ?? 0,
+      W.UI[v.UI] ?? 0,
+      W.CIA[v.C] ?? 0,
+      W.CIA[v.I] ?? 0,
+      W.CIA[v.A] ?? 0
+    ];
 
-  const chartLabels = [
-    labelsNice.AV, labelsNice.AC, labelsNice.PR,
-    labelsNice.UI, labelsNice.C, labelsNice.I, labelsNice.A
-  ];
-  const chartValues = [
-    W.AV[v.AV] ?? 0,
-    W.AC[v.AC] ?? 0,
-    prWeights[v.PR] ?? 0,
-    W.UI[v.UI] ?? 0,
-    W.CIA[v.C] ?? 0,
-    W.CIA[v.I] ?? 0,
-    W.CIA[v.A] ?? 0
-  ];
+    if (window.cvssChart && typeof window.cvssChart.destroy === "function") {
+      window.cvssChart.destroy();
+    }
 
-  if (window.cvssChart && typeof window.cvssChart.destroy === "function") {
-    window.cvssChart.destroy();
+    // Fixed-size chart to avoid layout shifting
+    const canvas = document.getElementById("cvssChart");
+    canvas.width = 400;
+    canvas.height = 400;
+    const ctx = canvas.getContext("2d");
+
+    window.cvssChart = new Chart(ctx, {
+      type: 'radar',
+      data: {
+        labels: chartLabels,
+        datasets: [{
+          data: chartValues,
+          fill: true,
+          backgroundColor: 'rgba(54, 162, 235, 0.2)',
+          borderColor: 'rgb(54, 162, 235)',
+          pointBackgroundColor: 'rgb(54, 162, 235)'
+        }]
+      },
+      options: {
+        responsive: false,
+        maintainAspectRatio: true,
+        scales: {
+          r: { beginAtZero: true, max: 1.0, ticks: { stepSize: 0.2 } }
+        },
+        plugins: { legend: { display: false } }
+      }
+    });
+
+    const modal = new bootstrap.Modal(document.getElementById('cvssModal'));
+    modal.show();
   }
 
-  const ctx = document.getElementById("cvssChart").getContext("2d");
-  window.cvssChart = new Chart(ctx, {
-    type: 'radar',
-    data: {
-      labels: chartLabels,
-      datasets: [{
-        label: 'CVSS Factors (weights)',
-        data: chartValues,
-        fill: true,
-        backgroundColor: 'rgba(54, 162, 235, 0.2)',
-        borderColor: 'rgb(54, 162, 235)',
-        pointBackgroundColor: 'rgb(54, 162, 235)'
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        r: { beginAtZero: true, max: 1.0, ticks: { stepSize: 0.2 } }
-      },
-      plugins: { legend: { display: false } }
-    }
-  });
-
-  const modal = new bootstrap.Modal(document.getElementById('cvssModal'));
-  modal.show();
-}
-
-
-
+  // init
+  setQuestionLabel();
   loadCVE();
 </script>
 
