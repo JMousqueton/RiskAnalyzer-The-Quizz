@@ -89,6 +89,9 @@
   let currentMode = "{{ question_type }}";  // 'cvss' or 'cwe'
   let correctAnswer = null;
   let advanceTimeout = null;
+  // ---- timing config ----
+  const CORRECT_ADVANCE_MS = 2500;   // next question after correct answer
+  const WRONG_ADVANCE_MS   = 2500;  // next question after wrong answer
 
   function setQuestionLabel() {
     const lbl = currentMode === "cvss"
@@ -163,24 +166,24 @@
       buttonEl.classList.add("btn-success");
     }
     // advance quickly on correct
-    setTimeout(loadCVE, 600);
-  } else {
-    let msg = "❌ Wrong! Answer: " + data.answer;
-    if (currentMode === "cvss" && currentCVE.vector) {
-      msg += ` <span class="badge bg-info text-dark ms-2" role="button" onclick="showVector()">Why?</span>`;
-    }
-    result.innerHTML = msg;
-    if (buttonEl) {
-      buttonEl.classList.remove("btn-outline-primary");
-      buttonEl.classList.add("btn-danger");
-    }
-    // 🔹 auto-advance after a short delay unless user opens the modal
-    if (advanceTimeout) clearTimeout(advanceTimeout);
-    advanceTimeout = setTimeout(() => {
-      advanceTimeout = null;
-      loadCVE();
-    }, 1200);
+setTimeout(loadCVE, CORRECT_ADVANCE_MS);
+} else {
+  let msg = "❌ Wrong! Answer: " + data.answer;
+  if (currentMode === "cvss" && currentCVE.vector) {
+    msg += ` <span class="badge bg-info text-dark ms-2" role="button" onclick="showVector()">Why?</span>`;
   }
+  result.innerHTML = msg;
+  if (buttonEl) {
+    buttonEl.classList.remove("btn-outline-primary");
+    buttonEl.classList.add("btn-danger");
+  }
+  // 🔹 auto-advance after a short delay unless user opens the modal
+  if (advanceTimeout) clearTimeout(advanceTimeout);
+  advanceTimeout = setTimeout(() => {
+    advanceTimeout = null;
+    loadCVE();
+  }, WRONG_ADVANCE_MS);
+}
 
   document.getElementById("score").innerText = data.score;
 }
