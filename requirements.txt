@@ -4,4 +4,4 @@ Werkzeug==3.0.3
 itsdangerous==2.2.0
 click==8.1.7
 MarkupSafe==2.1.5
-requests==2.32.3
+requests==2.32.4
