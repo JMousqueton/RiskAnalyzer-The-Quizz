@@ -23,7 +23,7 @@ This version is fully written in **Python** with **Flask** and **SQLite**.
 - Responsive **Bootstrap** design.  
 
 
-![screenshot quizz](./github/screenshot.png)
+![screenshot quizz](./.github/screenshot.png)
 
 ---
 
